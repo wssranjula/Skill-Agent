@@ -4,7 +4,8 @@
     uvicorn server:app --reload            # same, with auto-reload
 
 Endpoints
-    POST   /v1/chat                 run the orchestrator (multi-turn via session_id)
+    POST   /chat                    standard interface: {message, session_id, context} -> {response}
+    POST   /v1/chat                 same, plus subagent trace and guardrail events
     GET    /v1/skills               skills -> subagent tool sets and limits
     GET    /v1/guardrails           active guardrail configuration
     DELETE /v1/sessions/{id}        drop a conversation
@@ -16,6 +17,7 @@ Set SERVER_API_KEY to require an ``X-API-Key`` header on /v1/* routes.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
 import time
@@ -25,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_framework import AgentSession, SupportsChatGetResponse
+from agent_framework import AgentSession, Content, Message, SupportsChatGetResponse
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, Field
@@ -54,13 +56,11 @@ class SessionStore:
         self._ttl = ttl_seconds
 
     def get_or_create(self, session_id: str | None, factory) -> tuple[str, _Entry]:
+        """Return the session for ``session_id``, creating it if new (client-chosen ids are allowed)."""
         self._evict()
-        if session_id is not None:
-            entry = self._items.get(session_id)
-            if entry is None:
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown or expired session_id; omit it to start anew")
-        else:
-            session_id = uuid.uuid4().hex
+        session_id = session_id or uuid.uuid4().hex
+        entry = self._items.get(session_id)
+        if entry is None:
             entry = _Entry(factory())
             self._items[session_id] = entry
         entry.last_used = time.monotonic()
@@ -81,9 +81,28 @@ class SessionStore:
 # --------------------------------------------------------------------------- #
 # API models
 # --------------------------------------------------------------------------- #
+SESSION_ID_PATTERN = r"^[A-Za-z0-9._:\-]{1,128}$"
+
+
+class StandardChatRequest(BaseModel):
+    """Standard chat interface: POST /chat."""
+
+    message: str = Field(min_length=1, examples=["How many seconds are in 3.5 days?"])
+    session_id: str = Field(pattern=SESSION_ID_PATTERN, examples=["user-42-conv-1"],
+                            description="Conversation id chosen by the caller; a new id starts a new conversation")
+    context: dict[str, Any] | None = Field(default=None, examples=[{"user": {"name": "Ana"}, "locale": "en-US"}],
+                                           description="Arbitrary JSON made available to the orchestrator")
+
+
+class StandardChatResponse(BaseModel):
+    response: str
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, examples=["How many seconds are in 3.5 days?"])
-    session_id: str | None = Field(default=None, description="Omit to start a new conversation")
+    session_id: str | None = Field(default=None, pattern=SESSION_ID_PATTERN,
+                                   description="Omit to start a new conversation")
+    context: dict[str, Any] | None = None
     include_trace: bool = True
 
 
@@ -142,19 +161,32 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/v1/chat", response_model=ChatResponse, dependencies=[Depends(require_key)])
-    async def chat(req: ChatRequest) -> ChatResponse:
+    def build_messages(message: str, context: dict[str, Any] | None) -> list[Message] | str:
+        if not context:
+            return message
+        ctx = json.dumps(context, ensure_ascii=False, default=str)
+        if len(ctx) > g.max_context_chars:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                {"guardrail": "max_context_chars", "detail": f"context is {len(ctx)} chars; limit is {g.max_context_chars}"},
+            )
+        return [
+            Message(role="user", contents=[Content.from_text(f"<request_context>\n{ctx}\n</request_context>")]),
+            Message(role="user", contents=[Content.from_text(message)]),
+        ]
+
+    async def run_chat(message: str, session_id: str | None, context: dict[str, Any] | None):
+        """Shared by /chat and /v1/chat: session lookup, locking, guardrail/timeout mapping, tracing."""
         agent = state["agent"]
-        session_id, entry = state["sessions"].get_or_create(req.session_id, agent.create_session)
+        payload = build_messages(message, context)
+        session_id, entry = state["sessions"].get_or_create(session_id, agent.create_session)
         if entry.lock.locked():
             raise HTTPException(status.HTTP_409_CONFLICT, "this session is already processing a message")
         started = time.perf_counter()
         async with entry.lock:
             with tracing() as trace:
                 try:
-                    response = await asyncio.wait_for(
-                        agent.run(req.message, session=entry.session), timeout=request_timeout
-                    )
+                    response = await asyncio.wait_for(agent.run(payload, session=entry.session), timeout=request_timeout)
                 except GuardrailViolation as exc:
                     raise HTTPException(
                         status.HTTP_422_UNPROCESSABLE_ENTITY, {"guardrail": exc.rule, "detail": exc.detail}
@@ -163,11 +195,23 @@ def create_app(
                     raise HTTPException(
                         status.HTTP_504_GATEWAY_TIMEOUT, f"request exceeded {request_timeout:.0f}s"
                     ) from exc
+        return session_id, response.text or "", trace, round((time.perf_counter() - started) * 1000, 1)
+
+    @app.post("/chat", response_model=StandardChatResponse, dependencies=[Depends(require_key)],
+              summary="Standard chat interface")
+    async def standard_chat(req: StandardChatRequest) -> StandardChatResponse:
+        _, text, _, _ = await run_chat(req.message, req.session_id, req.context)
+        return StandardChatResponse(response=text)
+
+    @app.post("/v1/chat", response_model=ChatResponse, dependencies=[Depends(require_key)],
+              summary="Chat with subagent trace and guardrail events")
+    async def chat(req: ChatRequest) -> ChatResponse:
+        session_id, text, trace, ms = await run_chat(req.message, req.session_id, req.context)
         return ChatResponse(
             session_id=session_id,
-            reply=response.text or "",
+            reply=text,
             trace=trace.to_dict() if req.include_trace else None,
-            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            duration_ms=ms,
         )
 
     @app.get("/v1/skills", response_model=list[SkillInfo], dependencies=[Depends(require_key)])

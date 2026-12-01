@@ -66,6 +66,7 @@ class Guardrails:
 
     # ---- input ----
     max_input_chars: int = 8_000
+    max_context_chars: int = 16_000            # serialized JSON `context` on the API
     blocked_input_patterns: list[str] = field(default_factory=list)
 
     @classmethod

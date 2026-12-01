@@ -81,18 +81,22 @@ Pass a separate `subagent_client` to `build_orchestrator` (the CLI and server do
 ## HTTP API (FastAPI)
 
 ```bash
-uvicorn server:app --reload        # docs at http://127.0.0.1:8000/docs
+python server.py                   # docs at http://127.0.0.1:8000/docs
+curl -s -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
+  -d '{"message": "How many seconds are in 3.5 days?", "session_id": "demo-1", "context": {"user": {"name": "Ana"}}}'
+# {"response": "Hello Ana! There are 302,400 seconds in 3.5 days."}
 ```
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/chat` | `{"message": "...", "session_id": null}` -> `{session_id, reply, trace, duration_ms}` |
+| POST | `/chat` | **Standard interface**: `{message, session_id, context}` -> `{response}` |
+| POST | `/v1/chat` | `{message, session_id?, context?}` -> `{session_id, reply, trace, duration_ms}` |
 | GET | `/v1/skills` | skills -> subagent tools and limits |
 | GET | `/v1/guardrails` | active guardrail config |
 | DELETE | `/v1/sessions/{id}` | drop a conversation |
 | GET | `/healthz` | liveness |
 
-`trace` lists each subagent spawned (skill, tools granted, every tool call with args/status/duration, status `ok|timeout|error`) and any `guardrail_events`. Send `session_id` back to continue a conversation; set `SERVER_API_KEY` to require an `X-API-Key` header. Sessions are in memory (TTL 1h); use a persistent history provider for multi-instance deployments.
+`trace` lists each subagent spawned (skill, tools granted, every tool call with args/status/duration, status `ok|timeout|error`) and any `guardrail_events`. `session_id` is chosen by the caller (`[A-Za-z0-9._:-]`, max 128); a new id starts a conversation, the same id continues it. `context` is any JSON object; it is given to the orchestrator as a `<request_context>` block (treated as data) and limited by `max_context_chars`. With `/v1/chat`, omit `session_id` to get a generated one; set `SERVER_API_KEY` to require an `X-API-Key` header. Sessions are in memory (TTL 1h); use a persistent history provider for multi-instance deployments.
 
 ## Run
 

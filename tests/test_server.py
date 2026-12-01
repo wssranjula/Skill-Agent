@@ -47,11 +47,13 @@ def test_chat_returns_reply_and_trace(client):
     assert sub["skill"] == "math-solver" and sub["tools_granted"] == ["calculate"]
     assert sub["tool_calls"][0]["tool"] == "calculate" and sub["status"] == "ok"
 
-    # same session continues; unknown session is 404; delete works
+    # same session continues; client-chosen new id starts a session; delete works
     sid = body["session_id"]
     assert client.post("/v1/chat", json={"message": "again", "session_id": sid}).status_code == 200
-    assert client.post("/v1/chat", json={"message": "x", "session_id": "nope"}).status_code == 404
+    r = client.post("/v1/chat", json={"message": "x", "session_id": "my-new-conv"})
+    assert r.status_code == 200 and r.json()["session_id"] == "my-new-conv"
     assert client.delete(f"/v1/sessions/{sid}").status_code == 204
+    assert client.post("/v1/chat", json={"message": "x", "session_id": "bad id!"}).status_code == 422
 
 
 def test_input_guardrail_returns_422(client):
@@ -74,3 +76,27 @@ def test_api_key(monkeypatch):
         assert c.get("/v1/skills").status_code == 401
         assert c.get("/v1/skills", headers={"X-API-Key": "s3cret"}).status_code == 200
         assert c.get("/healthz").status_code == 200
+
+
+def test_standard_chat_interface():
+    """POST /chat  {message, session_id, context} -> {response}"""
+    seen: list[Call] = []
+
+    def script(call: Call):
+        seen.append(call)
+        return math_script(call)
+
+    app = create_app(orchestrator_client=FakeChatClient(script), subagent_client=FakeChatClient(script),
+                     skills_dir=ROOT / "skills")
+    with TestClient(app) as c:
+        r = c.post("/chat", json={"message": "compute (3+4)*8", "session_id": "conv-1",
+                                  "context": {"user": {"name": "Ana"}, "locale": "en-US"}})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"response": "Answer: 56"}
+        # context reached the orchestrator as a separate message before the user's message
+        texts = [m.text for m in seen[0].messages if m.role == "user"]
+        assert '"name": "Ana"' in texts[-2] and texts[-2].startswith("<request_context>")
+        assert texts[-1] == "compute (3+4)*8"
+        # session_id required; context optional
+        assert c.post("/chat", json={"message": "hi"}).status_code == 422
+        assert c.post("/chat", json={"message": "hi", "session_id": "conv-1"}).status_code == 200
