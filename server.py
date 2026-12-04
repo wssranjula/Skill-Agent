@@ -1,7 +1,7 @@
 """FastAPI server for the skill orchestrator.
 
-    python server.py                       # http://127.0.0.1:8000/docs  (HOST/PORT/RELOAD env vars)
-    uvicorn server:app --reload            # same, with auto-reload
+    python main.py                         # http://127.0.0.1:8000/docs  (HOST/PORT/RELOAD env vars)
+    uvicorn server:app --port 8000 --reload  # same, with auto-reload
 
 Endpoints
     POST   /chat                    standard interface: {message, session_id, context} -> {response}
@@ -243,14 +243,3 @@ def create_app(
 
 
 app = create_app()
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(
-        "server:app",
-        host=os.getenv("HOST", "0.0.0.0"),
-        port=int(os.getenv("PORT", "8080")),
-        reload=os.getenv("RELOAD", "").lower() in {"1", "true", "yes"},
-    )

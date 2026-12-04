@@ -81,7 +81,7 @@ Pass a separate `subagent_client` to `build_orchestrator` (the CLI and server do
 ## HTTP API (FastAPI)
 
 ```bash
-python server.py                   # docs at http://127.0.0.1:8000/docs
+python main.py                     # docs at http://127.0.0.1:8000/docs (PORT/HOST/RELOAD env vars)
 curl -s -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
   -d '{"message": "How many seconds are in 3.5 days?", "session_id": "demo-1", "context": {"user": {"name": "Ana"}}}'
 # {"response": "Hello Ana! There are 302,400 seconds in 3.5 days."}
@@ -103,10 +103,11 @@ curl -s -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
 ```bash
 source .venv/bin/activate          # Python 3.12 venv
 pip install -r requirements.txt     # runtime only; use requirements-dev.txt to also get test deps
-cp .env.example .env               # set LLM_PROVIDER + key/model
-python main.py --list-skills       # show skills -> subagent tool sets
-python main.py                     # interactive
-python main.py "How many seconds are in 3.5 days?"
+cp .env.example .env               # set LLM_PROVIDER + key (OpenAI model defaults to gpt-4o-mini)
+python main.py                     # start the HTTP API on port 8000
+python cli.py --list-skills        # show skills -> subagent tool sets
+python cli.py                      # interactive terminal chat
+python cli.py "How many seconds are in 3.5 days?"
 pytest                             # offline end-to-end tests (scripted model)
 ```
 
@@ -118,5 +119,7 @@ pytest                             # offline end-to-end tests (scripted model)
 - `skill_orchestrator/orchestrator.py`: `build_orchestrator()` (harness agent)
 - `skill_orchestrator/guardrails.py`: guardrail config + middleware
 - `skill_orchestrator/trace.py`: per-request trace of subagents and guardrail events
+- `main.py`: entry point, starts the HTTP API (uvicorn, port 8000)
 - `server.py`: FastAPI app
+- `cli.py`: interactive terminal chat / one-shot / `--list-skills`
 - `skills/`: sample skills (`code-explorer`, `math-solver`, `technical-writer`)
