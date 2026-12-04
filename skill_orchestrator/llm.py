@@ -49,8 +49,15 @@ def create_chat_client(provider: str | None = None) -> SupportsChatGetResponse:
 
         model = _env("OPENAI_CHAT_MODEL") or OPENAI_DEFAULT_MODEL
         base_url = _env("OPENAI_BASE_URL") or OPENAI_DEFAULT_BASE_URL
+        api_key = _env("OPENAI_API_KEY")
         _log(provider, model, base_url)
-        return OpenAIChatClient(model, api_key=_env("OPENAI_API_KEY"), base_url=base_url)
+        return OpenAIChatClient(
+            model,
+            api_key=api_key,
+            base_url=base_url,
+            # Sent alongside `Authorization: Bearer <key>` for API gateways that expect an API-Key header.
+            default_headers={"API-Key": api_key},
+        )
 
     if provider == "azure":
         from agent_framework.openai import OpenAIChatClient

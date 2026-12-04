@@ -25,6 +25,12 @@ def test_openai_custom_base_url(monkeypatch):
     assert client.model == "my-model"
 
 
+def test_openai_sends_api_key_header(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    # Authorization: Bearer is added by the SDK per request; API-Key is our extra default header.
+    assert create_chat_client("openai").client.default_headers["API-Key"] == "sk-test"
+
+
 @pytest.mark.parametrize("value", [None, ""])  # unset, or present-but-empty in .env
 def test_openai_default_base_url(monkeypatch, value):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
