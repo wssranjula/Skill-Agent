@@ -102,7 +102,7 @@ curl -s -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
 
 ```bash
 source .venv/bin/activate          # Python 3.12 venv
-pip install -r requirements.txt
+pip install -r requirements.txt     # runtime only; use requirements-dev.txt to also get test deps
 cp .env.example .env               # set LLM_PROVIDER + key/model
 python main.py --list-skills       # show skills -> subagent tool sets
 python main.py                     # interactive

@@ -1,8 +1,12 @@
-agent-framework>=1.26.0
+# Runtime dependencies only. Install the specific agent-framework packages we use instead of
+# the `agent-framework` meta-package, which pulls in ~30 unused integrations (~1 GB).
+agent-framework-core==1.26.0
+agent-framework-openai==1.18.2           # LLM_PROVIDER=openai | azure
+agent-framework-anthropic==1.0.0b261112  # LLM_PROVIDER=anthropic
 python-dotenv
 pyyaml
 fastapi
 uvicorn[standard]
-pytest
-pytest-asyncio
-httpx
+
+# LLM_PROVIDER=azure without AZURE_OPENAI_API_KEY (az login credentials) also needs:
+#   pip install azure-identity
